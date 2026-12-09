@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from decimal import ROUND_HALF_UP, Decimal
@@ -9,12 +10,17 @@ import requests
 
 from cyrates.parsing.const import UrlCatalog
 
+logger = logging.getLogger(__name__)
+
 
 class CurrencyExtractor:
     """Gets currency data from various sources."""
 
     CRYPTO_ORDER = ["BTC", "ETH", "SOL", "PAXG", "XAUT", "TON"]
+    CRYPTO_SOURCES = ["binance", "bybit", "rbc"]
     FIAT_PRIORITY = ["USD", "EUR", "KZT"]
+    DEFAULT_FIAT = ["USD", "EUR", "KZT", "AED", "CNY", "TRY"]
+    FIAT_SOURCES = ["cbr", "freedom"]
     EXCLUDED_FIAT = {"KGS", "TJS", "UZS"}
 
     def __init__(self):
@@ -24,8 +30,10 @@ class CurrencyExtractor:
         self,
         url_adress: str,
         class_we_searching: str,
-    ) -> bs4.element.Tag:
-        response = requests.get(url_adress)  # get HTML-code for page
+        timeout: int = 10,
+    ) -> bs4.element.Tag | None:
+        response = requests.get(url_adress, timeout=timeout)  # get HTML-code for page
+        response.raise_for_status()
         soup = bs4.BeautifulSoup(response.content, "html.parser")
         return soup.find(class_=class_we_searching)
 
@@ -50,25 +58,31 @@ class CurrencyExtractor:
         self,
         fiat_list: list[str] = ["USD", "EUR", "KZT", "CNY", "TRY", "AED"],
     ) -> pd.DataFrame:
-        tag_el = self.get_classdata_from_url(UrlCatalog.CBR, "table")
-        rnm_dict = {
-            "Букв. код": "code",
-            "Единиц": "num",
-            "Валюта": "currency",
-            "Курс": "currency_rate",
-        }
-        html_str = str(tag_el)
-        df = pd.read_html(StringIO(html_str), converters={4: str}, thousands=None)[0]  # ✅ фиксано
-        df = df.rename(columns=rnm_dict)
-        df = df.loc[df["code"].isin(fiat_list)]
-        df["currency_rate"] = df["currency_rate"].apply(lambda x: float(x.replace(",", ".")))
-        df["currency_rate"] = df.apply(
-            lambda row: (row.num / row.currency_rate if row.num > 1 else row.currency_rate),
-            axis=1,
-        )
-        df["rate"] = df["currency_rate"].apply(lambda x: self.format_price(x, "₽"))
-        df["source"] = "cbr"
-        return df[["code", "rate", "source"]]
+        try:
+            tag_el = self.get_classdata_from_url(UrlCatalog.CBR, "table")
+            if not tag_el:
+                return pd.DataFrame(columns=["code", "rate", "source"])
+            rnm_dict = {
+                "Букв. код": "code",
+                "Единиц": "num",
+                "Валюта": "currency",
+                "Курс": "currency_rate",
+            }
+            html_str = str(tag_el)
+            df = pd.read_html(StringIO(html_str), converters={4: str}, thousands=None)[0]  # ✅ фиксано
+            df = df.rename(columns=rnm_dict)
+            df = df.loc[df["code"].isin(fiat_list)]
+            df["currency_rate"] = df["currency_rate"].apply(lambda x: float(x.replace(",", ".")))
+            df["currency_rate"] = df.apply(
+                lambda row: (row.num / row.currency_rate if row.num > 1 else row.currency_rate),
+                axis=1,
+            )
+            df["rate"] = df["currency_rate"].apply(lambda x: self.format_price(x, "₽"))
+            df["source"] = "cbr"
+            return df[["code", "rate", "source"]]
+        except Exception as e:
+            logger.warning("Failed to fetch CBR rates: %s", e)
+            return pd.DataFrame(columns=["code", "rate", "source"])
 
     @staticmethod
     def _to_float(value) -> float:
@@ -113,7 +127,8 @@ class CurrencyExtractor:
             return df[["code", "rate", "source"]]
 
         except Exception as e:
-            raise RuntimeError(f"Failed to fetch Freedom Bank rates: {e}")
+            logger.warning("Failed to fetch Freedom Bank rates: %s", e)
+            return pd.DataFrame(columns=["code", "rate", "source"])
 
     def get_bybit_crypto_rates(
         self,
@@ -147,7 +162,8 @@ class CurrencyExtractor:
             return pd.DataFrame(result, columns=["crypto", "price", "source"])
 
         except Exception as e:
-            raise RuntimeError(f"Failed to fetch Bybit rates: {e}")
+            logger.warning("Failed to fetch Bybit rates: %s", e)
+            return pd.DataFrame(columns=["crypto", "price", "source"])
 
     def get_binance_crypto_rates(
         self,
@@ -171,7 +187,8 @@ class CurrencyExtractor:
             return pd.DataFrame(result, columns=["crypto", "price", "source"])
 
         except Exception as e:
-            raise RuntimeError(f"Failed to fetch Binance rates: {e}")
+            logger.warning("Failed to fetch Binance rates: %s", e)
+            return pd.DataFrame(columns=["crypto", "price", "source"])
 
     def get_rbc_crypto_rates(
         self,
@@ -207,8 +224,18 @@ class CurrencyExtractor:
             self.get_rbc_crypto_rates(),
             self.get_binance_crypto_rates(),
         ]
+        combined = pd.concat(crypto_rates, ignore_index=True)
+        if combined.empty:
+            pivoted = pd.DataFrame(index=self.CRYPTO_ORDER, columns=self.CRYPTO_SOURCES)
+        else:
+            pivoted = combined.pivot(index="crypto", columns="source", values="price")
+            all_coins = list(dict.fromkeys([*self.CRYPTO_ORDER, *pivoted.index.tolist()]))
+            all_sources = list(dict.fromkeys([*self.CRYPTO_SOURCES, *pivoted.columns.tolist()]))
+            pivoted = pivoted.reindex(index=all_coins, columns=all_sources)
+
+        pivoted.index.name = "crypto"
+        df = pivoted.reset_index()
         order_map = {code: idx for idx, code in enumerate(self.CRYPTO_ORDER)}
-        df = pd.concat(crypto_rates).pivot(index="crypto", columns="source", values="price").reset_index()
         return (
             df.assign(_order=df["crypto"].map(order_map).fillna(len(order_map)))
             .sort_values(["_order", "crypto"], ascending=[True, True])
@@ -221,10 +248,21 @@ class CurrencyExtractor:
             self.get_cbr_fiat_rates(),
             self.get_freedom_fiat_rates(),
         ]
+        combined = pd.concat(fiat_rates, ignore_index=True)
+        if not combined.empty:
+            combined = combined.loc[~combined["code"].isin(self.EXCLUDED_FIAT)]
+
+        if combined.empty:
+            pivoted = pd.DataFrame(index=self.DEFAULT_FIAT, columns=self.FIAT_SOURCES)
+        else:
+            pivoted = combined.pivot(index="code", columns="source", values="rate")
+            all_codes = list(dict.fromkeys([*self.DEFAULT_FIAT, *pivoted.index.tolist()]))
+            all_sources = list(dict.fromkeys([*self.FIAT_SOURCES, *pivoted.columns.tolist()]))
+            pivoted = pivoted.reindex(index=all_codes, columns=all_sources)
+
+        pivoted.index.name = "code"
+        df = pivoted.reset_index()
         order_map = {code: idx for idx, code in enumerate(self.FIAT_PRIORITY)}
-        df = pd.concat(fiat_rates)
-        df = df.loc[~df["code"].isin(self.EXCLUDED_FIAT)]
-        df = df.pivot(index="code", columns="source", values="rate").reset_index()
         return (
             df.assign(_order=df["code"].map(order_map).fillna(len(order_map)))
             .sort_values(["_order", "code"], ascending=[True, True])

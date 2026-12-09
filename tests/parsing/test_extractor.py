@@ -210,3 +210,19 @@ def test_display_as_image_replaces_nan_with_empty_string():
     assert cell_text[1].tolist() == ["PAXG", "3 755 $", "", ""]
 
 
+@patch("requests.get", side_effect=RuntimeError("network down"))
+def test_crypto_and_fiat_sources_do_not_crash_on_failure(_mock_get, extractor):
+    crypto_df = extractor.get_crypto_rates()
+    assert list(crypto_df["crypto"]) == ["BTC", "ETH", "SOL", "PAXG", "XAUT", "TON"]
+    assert list(crypto_df.columns) == ["crypto", "binance", "bybit", "rbc"]
+    assert crypto_df[["binance", "bybit", "rbc"]].isna().all().all()
+    assert display_as_image(crypto_df).getvalue()
+
+    fiat_df = extractor.get_fiat_rates()
+    assert list(fiat_df["code"][:3]) == ["USD", "EUR", "KZT"]
+    assert list(fiat_df.columns) == ["code", "cbr", "freedom"]
+    assert fiat_df[["cbr", "freedom"]].isna().all().all()
+    assert display_as_image(fiat_df).getvalue()
+
+
+
