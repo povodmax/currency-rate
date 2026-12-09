@@ -15,6 +15,7 @@ class CurrencyExtractor:
 
     CRYPTO_ORDER = ["BTC", "ETH", "SOL", "PAXG", "XAUT", "TON"]
     FIAT_PRIORITY = ["USD", "EUR", "KZT"]
+    EXCLUDED_FIAT = {"KGS", "TJS", "UZS"}
 
     def __init__(self):
         pass
@@ -221,7 +222,9 @@ class CurrencyExtractor:
             self.get_freedom_fiat_rates(),
         ]
         order_map = {code: idx for idx, code in enumerate(self.FIAT_PRIORITY)}
-        df = pd.concat(fiat_rates).pivot(index="code", columns="source", values="rate").reset_index()
+        df = pd.concat(fiat_rates)
+        df = df.loc[~df["code"].isin(self.EXCLUDED_FIAT)]
+        df = df.pivot(index="code", columns="source", values="rate").reset_index()
         return (
             df.assign(_order=df["code"].map(order_map).fillna(len(order_map)))
             .sort_values(["_order", "code"], ascending=[True, True])

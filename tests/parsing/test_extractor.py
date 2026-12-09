@@ -169,16 +169,25 @@ def test_get_fiat_rates_order(extractor):
         ],
         columns=["code", "rate", "source"],
     )
-    empty_df = pd.DataFrame(columns=["code", "rate", "source"])
+    freedom_df = pd.DataFrame(
+        [
+            ("KGS", "1.1 ₽", "freedom"),
+            ("TJS", "0.1 ₽", "freedom"),
+            ("UZS", "155 ₽", "freedom"),
+            ("USD", "85.7 ₽", "freedom"),
+        ],
+        columns=["code", "rate", "source"],
+    )
 
     with (
         patch.object(extractor, "get_cbr_fiat_rates", return_value=cbr_df),
-        patch.object(extractor, "get_freedom_fiat_rates", return_value=empty_df),
+        patch.object(extractor, "get_freedom_fiat_rates", return_value=freedom_df),
     ):
         df = extractor.get_fiat_rates()
 
     assert list(df["code"][:3]) == ["USD", "EUR", "KZT"]
     assert set(df["code"][3:]) == {"AED", "CNY", "TRY"}
+    assert set(df["code"]).isdisjoint({"KGS", "TJS", "UZS"})
 
 
 def test_display_as_image_replaces_nan_with_empty_string():
