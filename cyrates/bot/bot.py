@@ -1,5 +1,6 @@
 import logging
 import os
+from urllib.parse import urlparse
 
 import openai
 from dotenv import load_dotenv
@@ -32,6 +33,7 @@ async def button_fiat_action(update: Update, context: ContextTypes.DEFAULT_TYPE)
     result = pretty_print(agent.get_fiat_rates(), "image")
     await update.message.reply_photo(photo=result)
     await show_menu(update, context)  # return menu back
+    return MENU
 
 
 async def button_crypto_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -42,6 +44,7 @@ async def button_crypto_action(update: Update, context: ContextTypes.DEFAULT_TYP
     # result = pretty_print(agent.get_crypto_rates(), "text")
     # await update.message.reply_text(result)
     await show_menu(update, context)  # return menu back
+    return MENU
 
 
 async def button_ai_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -108,11 +111,53 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def button_wake_up(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start(update, context)
     await update.message.reply_text(respect_answer(update.effective_user.first_name))
+    return MENU
+
+
+def resolve_webhook_config() -> tuple[str, str, int, str | None]:
+    """Resolve webhook URL, URL path, listening port, and optional secret token from env."""
+    webhook_url = os.getenv("WEBHOOK_URL")
+    if not webhook_url:
+        public_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
+        if public_domain:
+            webhook_url = f"https://{public_domain}/webhook"
+    if not webhook_url:
+        raise RuntimeError("WEBHOOK_URL or RAILWAY_PUBLIC_DOMAIN must be set for webhook mode")
+
+    url_path = urlparse(webhook_url).path.lstrip("/")
+    port = int(os.getenv("PORT") or os.getenv("WEBHOOK_PORT") or 8080)
+    secret_token = os.getenv("WEBHOOK_SECRET_TOKEN") or None
+    return webhook_url, url_path, port, secret_token
+
+
+def build_conversation_handler() -> ConversationHandler:
+    """Create the main conversation handler with menu buttons accepted even after restarts."""
+    menu_handlers = [
+        MessageHandler(filters.Regex("^Wake up!$"), button_wake_up),
+        MessageHandler(filters.Regex("^Fiat-rates$"), button_fiat_action),
+        MessageHandler(filters.Regex("^Crypto-rates$"), button_crypto_action),
+        MessageHandler(filters.Regex("^AI-assistant$"), button_ai_action),
+    ]
+    return ConversationHandler(
+        entry_points=[
+            CommandHandler("start", start),
+            *menu_handlers,
+            MessageHandler(filters.Regex("^stop$"), stop_chat),
+        ],
+        states={
+            MENU: menu_handlers,
+            CHAT_MODE: [
+                MessageHandler(filters.Regex("^stop$"), stop_chat),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message),
+            ],
+        },
+        fallbacks=[CommandHandler("start", start)],
+    )
 
 
 def main():
     """Bot launcher in polling or webhook mode."""
-    mode = os.getenv("TELEGRAM_BOT_MODE").lower()
+    mode = (os.getenv("TELEGRAM_BOT_MODE") or "polling").lower()
 
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -125,25 +170,13 @@ def main():
     application = Application.builder().token(token).build()
 
     # Register command handlers
-    conv_handler = ConversationHandler(
-        entry_points=[CommandHandler("start", start)],
-        states={
-            MENU: [
-                MessageHandler(filters.Regex("^Wake up!$"), button_wake_up),
-                MessageHandler(filters.Regex("^Fiat-rates$"), button_fiat_action),
-                MessageHandler(filters.Regex("^Crypto-rates$"), button_crypto_action),
-                MessageHandler(filters.Regex("^AI-assistant$"), button_ai_action),
-            ],
-            CHAT_MODE: [
-                MessageHandler(filters.Regex("^stop$"), stop_chat),
-                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message),
-            ],
-        },
-        fallbacks=[CommandHandler("start", start)],
-    )
-    application.add_handler(conv_handler)
+    application.add_handler(build_conversation_handler())
 
     # Logging configuration
+    logging.basicConfig(
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        level=logging.INFO,
+    )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("telegram").setLevel(logging.WARNING)
     logging.getLogger("telegram.bot").setLevel(logging.WARNING)  # mute telegram.bot logs
@@ -154,13 +187,14 @@ def main():
     logger.info(f"BOT launching in {mode} mode...")
 
     if mode == "webhook":
-        webhook_url = os.getenv("WEBHOOK_URL")
-        if not webhook_url:
-            raise RuntimeError("WEBHOOK_URL must be set for webhook mode")
+        webhook_url, url_path, port, secret_token = resolve_webhook_config()
+        logger.info(f"Starting webhook server on 0.0.0.0:{port}/{url_path}")
         application.run_webhook(
             listen="0.0.0.0",
-            port=int(os.getenv("WEBHOOK_PORT")),
+            port=port,
+            url_path=url_path,
             webhook_url=webhook_url,
+            secret_token=secret_token,
         )
     else:
         application.run_polling()
