@@ -37,6 +37,6 @@ def test_resolve_webhook_config_raises_without_url_or_domain(monkeypatch):
         resolve_webhook_config()
 
 
-def test_build_handlers_contains_start_and_four_menu_buttons():
+def test_build_handlers_contains_start_menu_and_callbacks():
     handlers = build_handlers()
-    assert len(handlers) == 5
+    assert len(handlers) == 7

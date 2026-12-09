@@ -3,9 +3,10 @@ import os
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
-from telegram import KeyboardButton, ReplyKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, Update
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -13,7 +14,7 @@ from telegram.ext import (
 )
 
 from cyrates.parsing.extractor import CurrencyExtractor
-from cyrates.parsing.prettyprint import pretty_print
+from cyrates.parsing.prettyprint import display_btc_chart, display_dxy_chart, pretty_print
 
 load_dotenv(override=True)
 
@@ -42,10 +43,38 @@ async def button_p2p_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await show_menu(update, context)
 
 
-async def button_btc_chart_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Return 14-day daily BTC/USDT chart by pressing 'BTC 14d' button."""
+async def button_btc_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show 4 period options for BTC chart via inline keyboard."""
+    keyboard = [
+        [
+            InlineKeyboardButton("14d", callback_data="btc_chart:14d"),
+            InlineKeyboardButton("30d", callback_data="btc_chart:30d"),
+        ],
+        [
+            InlineKeyboardButton("1 год", callback_data="btc_chart:1y"),
+            InlineKeyboardButton("Вся история", callback_data="btc_chart:all"),
+        ],
+    ]
+    await update.message.reply_text(
+        "Выбери период для графика BTC:",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def btc_period_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Render and send BTC chart for the chosen period."""
+    query = update.callback_query
+    await query.answer()
+    period = query.data.split(":", 1)[1]
     agent = CurrencyExtractor()
-    result = pretty_print(agent.get_btc_history(days=14), "btc_chart")
+    result = display_btc_chart(agent.get_btc_history(period=period), period=period)
+    await query.message.reply_photo(photo=result)
+
+
+async def button_dxy_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Return 30-day DXY chart by pressing 'DXY' button."""
+    agent = CurrencyExtractor()
+    result = display_dxy_chart(agent.get_dxy_history(days=30))
     await update.message.reply_photo(photo=result)
     await show_menu(update, context)
 
@@ -54,7 +83,7 @@ async def show_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Show start menu with main buttons."""
     menu_buttons = [
         [KeyboardButton("Fiat-rates"), KeyboardButton("Crypto-rates")],
-        [KeyboardButton("P2P-rates"), KeyboardButton("BTC 14d")],
+        [KeyboardButton("P2P-rates"), KeyboardButton("BTC"), KeyboardButton("DXY")],
     ]
     markup = ReplyKeyboardMarkup(menu_buttons, resize_keyboard=True)
     await update.message.reply_text("\u2063", reply_markup=markup)  # Invisible but valid
@@ -81,13 +110,15 @@ def resolve_webhook_config() -> tuple[str, str, int, str | None]:
 
 
 def build_handlers() -> list:
-    """Create stateless command and menu button handlers."""
+    """Create stateless command, menu button, and inline callback handlers."""
     return [
         CommandHandler("start", start),
         MessageHandler(filters.Regex("^Fiat-rates$"), button_fiat_action),
         MessageHandler(filters.Regex("^Crypto-rates$"), button_crypto_action),
         MessageHandler(filters.Regex("^P2P-rates$"), button_p2p_action),
-        MessageHandler(filters.Regex("^BTC 14d$"), button_btc_chart_action),
+        MessageHandler(filters.Regex("^BTC$"), button_btc_menu),
+        MessageHandler(filters.Regex("^DXY$"), button_dxy_action),
+        CallbackQueryHandler(btc_period_callback, pattern="^btc_chart:"),
     ]
 
 

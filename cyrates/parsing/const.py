@@ -10,3 +10,6 @@ class UrlCatalog:
     BYBIT_KLINES = "https://api.bybit.com/v5/market/kline"
     BYBIT_P2P = "https://api2.bybit.com/fiat/otc/item/online"
     HTX_P2P = "https://www.htx.com/-/x/otc/v1/data/trade-market"
+    BLOCKCHAIN_BTC_ALL = "https://api.blockchain.info/charts/market-price?timespan=all&format=json&sampled=true"
+    YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart"
+    YAHOO_CHART_FALLBACK = "https://query2.finance.yahoo.com/v8/finance/chart"

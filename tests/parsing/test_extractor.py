@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from cyrates.parsing.extractor import CurrencyExtractor
-from cyrates.parsing.prettyprint import display_as_image, display_btc_chart
+from cyrates.parsing.prettyprint import display_as_image, display_btc_chart, display_dxy_chart
 
 MOCK_TABLE_HTML = """
 <table>
@@ -274,23 +274,67 @@ def test_get_p2p_rates_does_not_crash_on_failure(_mock_get, _mock_post, extracto
 
 
 @patch("requests.get")
-def test_get_btc_history_and_chart(mock_get, extractor):
+def test_get_btc_history_and_charts_all_periods(mock_get, extractor):
     mock_get.return_value = Mock(status_code=200)
     mock_get.return_value.json.return_value = [
-        [1764115200000 + i * 86400000, "0", "0", "0", str(50000 + i * 100)] for i in range(14)
+        [1764115200000 + i * 86400000, "0", "0", "0", str(50000 + i * 100)] for i in range(30)
     ]
 
-    df = extractor.get_btc_history(days=14)
-    assert len(df) == 14
+    for period in ("14d", "30d", "1y"):
+        df = extractor.get_btc_history(period=period)
+        assert not df.empty
+        assert list(df.columns) == ["date", "price"]
+        assert display_btc_chart(df, period=period).getvalue()
+
+
+@patch("requests.get")
+def test_get_btc_all_time_and_halving_chart(mock_get, extractor):
+    mock_get.return_value = Mock(status_code=200)
+    mock_get.return_value.json.return_value = {
+        "values": [
+            {"x": 1325376000, "y": 5.0},
+            {"x": 1467936000, "y": 650.0},
+            {"x": 1589155200, "y": 8700.0},
+            {"x": 1713571200, "y": 64000.0},
+            {"x": 1765238400, "y": 50000.0},
+        ]
+    }
+
+    df = extractor.get_btc_history(period="all")
+    assert len(df) == 5
+    assert display_btc_chart(df, period="all").getvalue()
+
+
+@patch("requests.get")
+def test_get_dxy_history_and_chart(mock_get, extractor):
+    base_ts = 1764115200
+    mock_get.return_value = Mock(status_code=200)
+    mock_get.return_value.json.return_value = {
+        "chart": {
+            "result": [
+                {
+                    "timestamp": [base_ts + i * 86400 for i in range(25)],
+                    "indicators": {"quote": [{"close": [103.5 + i * 0.08 for i in range(25)]}]},
+                }
+            ]
+        }
+    }
+
+    df = extractor.get_dxy_history(days=30)
+    assert len(df) == 25
     assert list(df.columns) == ["date", "price"]
-    assert display_btc_chart(df).getvalue()
+    assert display_dxy_chart(df).getvalue()
 
 
 @patch("requests.get", side_effect=RuntimeError("all down"))
-def test_get_btc_history_failure_renders_fallback_chart(_mock_get, extractor):
-    df = extractor.get_btc_history(days=14)
-    assert df.empty
-    assert display_btc_chart(df).getvalue()
+def test_get_btc_and_dxy_failure_render_fallback_charts(_mock_get, extractor):
+    btc_df = extractor.get_btc_history(period="all")
+    assert btc_df.empty
+    assert display_btc_chart(btc_df, period="all").getvalue()
+
+    dxy_df = extractor.get_dxy_history(days=30)
+    assert dxy_df.empty
+    assert display_dxy_chart(dxy_df).getvalue()
 
 
 

@@ -1,7 +1,7 @@
 import logging
 import os
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from io import StringIO
 from statistics import median
@@ -402,7 +402,19 @@ class CurrencyExtractor:
 
         return pd.DataFrame(rows, columns=["pair", "filter", "top 5", "median"])
 
-    def get_btc_history(self, days: int = 14) -> pd.DataFrame:
+    def get_btc_history(self, period: str = "14d", days: int | None = None) -> pd.DataFrame:
+        """Fetch BTC historical prices for period: '14d', '30d', '1y', or 'all'."""
+        if days is not None:
+            return self._get_btc_daily_klines(days)
+
+        period_days = {"14d": 14, "30d": 30, "1y": 365}
+        if period in period_days:
+            return self._get_btc_daily_klines(period_days[period])
+        if period == "all":
+            return self._get_btc_all_time_history()
+        return pd.DataFrame(columns=["date", "price"])
+
+    def _get_btc_daily_klines(self, days: int) -> pd.DataFrame:
         """Fetch daily BTC/USDT close prices for the last N days (Binance primary, Bybit fallback)."""
         try:
             response = requests.get(
@@ -412,13 +424,7 @@ class CurrencyExtractor:
             )
             response.raise_for_status()
             candles = response.json()
-            rows = [
-                (
-                    datetime.fromtimestamp(int(c[0]) / 1000, tz=UTC).strftime("%d.%m"),
-                    float(c[4]),
-                )
-                for c in candles
-            ]
+            rows = [(datetime.fromtimestamp(int(c[0]) / 1000, tz=UTC), float(c[4])) for c in candles]
             if rows:
                 return pd.DataFrame(rows, columns=["date", "price"])
         except Exception as e:
@@ -441,16 +447,93 @@ class CurrencyExtractor:
             response.raise_for_status()
             candles = response.json().get("result", {}).get("list", []) or []
             candles_sorted = sorted(candles, key=lambda c: int(c[0]))
-            rows = [
-                (
-                    datetime.fromtimestamp(int(c[0]) / 1000, tz=UTC).strftime("%d.%m"),
-                    float(c[4]),
-                )
-                for c in candles_sorted
-            ]
+            rows = [(datetime.fromtimestamp(int(c[0]) / 1000, tz=UTC), float(c[4])) for c in candles_sorted]
             if rows:
                 return pd.DataFrame(rows, columns=["date", "price"])
         except Exception as e:
             logger.warning("Failed to fetch BTC history from Bybit: %s", e)
+
+        return pd.DataFrame(columns=["date", "price"])
+
+    def _get_btc_all_time_history(self) -> pd.DataFrame:
+        """Fetch full BTC/USD history (Blockchain.info primary, Yahoo Finance fallback)."""
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36"
+            ),
+        }
+        try:
+            response = requests.get(UrlCatalog.BLOCKCHAIN_BTC_ALL, headers=headers, timeout=12)
+            response.raise_for_status()
+            values = response.json().get("values", []) or []
+            rows = [
+                (datetime.fromtimestamp(int(v["x"]), tz=UTC), float(v["y"]))
+                for v in values
+                if v.get("y") and float(v["y"]) >= 1.0
+            ]
+            if rows:
+                return pd.DataFrame(rows, columns=["date", "price"])
+        except Exception as e:
+            logger.warning("Failed to fetch all-time BTC history from Blockchain.info: %s", e)
+
+        for base_url in (UrlCatalog.YAHOO_CHART, UrlCatalog.YAHOO_CHART_FALLBACK):
+            try:
+                response = requests.get(
+                    f"{base_url}/BTC-USD",
+                    params={"range": "max", "interval": "1wk"},
+                    headers=headers,
+                    timeout=12,
+                )
+                response.raise_for_status()
+                res = response.json()["chart"]["result"][0]
+                timestamps = res.get("timestamp") or []
+                closes = res["indicators"]["quote"][0].get("close") or []
+                rows = [
+                    (datetime.fromtimestamp(int(t), tz=UTC), float(c))
+                    for t, c in zip(timestamps, closes, strict=False)
+                    if c is not None and float(c) >= 1.0
+                ]
+                if rows:
+                    return pd.DataFrame(rows, columns=["date", "price"])
+            except Exception as e:
+                logger.warning("Failed to fetch all-time BTC history from %s: %s", base_url, e)
+
+        return pd.DataFrame(columns=["date", "price"])
+
+    def get_dxy_history(self, days: int = 30) -> pd.DataFrame:
+        """Fetch US Dollar Index (DXY) daily close prices for the last N calendar days."""
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36"
+            ),
+        }
+        for base_url in (UrlCatalog.YAHOO_CHART, UrlCatalog.YAHOO_CHART_FALLBACK):
+            try:
+                response = requests.get(
+                    f"{base_url}/DX-Y.NYB",
+                    params={"range": "2mo", "interval": "1d"},
+                    headers=headers,
+                    timeout=10,
+                )
+                response.raise_for_status()
+                res = response.json()["chart"]["result"][0]
+                timestamps = res.get("timestamp") or []
+                closes = res["indicators"]["quote"][0].get("close") or []
+                rows = [
+                    (datetime.fromtimestamp(int(t), tz=UTC), float(c))
+                    for t, c in zip(timestamps, closes, strict=False)
+                    if c is not None
+                ]
+                if not rows:
+                    continue
+                cutoff = rows[-1][0] - timedelta(days=days)
+                filtered = [row for row in rows if row[0] >= cutoff]
+                return pd.DataFrame(filtered or rows[-days:], columns=["date", "price"])
+            except Exception as e:
+                logger.warning("Failed to fetch DXY history from %s: %s", base_url, e)
 
         return pd.DataFrame(columns=["date", "price"])
