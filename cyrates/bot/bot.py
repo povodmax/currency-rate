@@ -2,29 +2,20 @@ import logging
 import os
 from urllib.parse import urlparse
 
-import openai
 from dotenv import load_dotenv
 from telegram import KeyboardButton, ReplyKeyboardMarkup, Update
 from telegram.ext import (
     Application,
     CommandHandler,
     ContextTypes,
-    ConversationHandler,
     MessageHandler,
     filters,
 )
 
-from cyrates.bot import const
 from cyrates.parsing.extractor import CurrencyExtractor
 from cyrates.parsing.prettyprint import pretty_print
 
 load_dotenv(override=True)
-
-MENU, CHAT_MODE = range(2)  # constants for states of chat
-
-
-def respect_answer(user: str) -> str:
-    return f"{user}, what can I help you with?"
 
 
 async def button_fiat_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -32,8 +23,7 @@ async def button_fiat_action(update: Update, context: ContextTypes.DEFAULT_TYPE)
     agent = CurrencyExtractor()
     result = pretty_print(agent.get_fiat_rates(), "image")
     await update.message.reply_photo(photo=result)
-    await show_menu(update, context)  # return menu back
-    return MENU
+    await show_menu(update, context)
 
 
 async def button_crypto_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -41,10 +31,7 @@ async def button_crypto_action(update: Update, context: ContextTypes.DEFAULT_TYP
     agent = CurrencyExtractor()
     result = pretty_print(agent.get_crypto_rates(), "image")
     await update.message.reply_photo(photo=result)
-    # result = pretty_print(agent.get_crypto_rates(), "text")
-    # await update.message.reply_text(result)
-    await show_menu(update, context)  # return menu back
-    return MENU
+    await show_menu(update, context)
 
 
 async def button_p2p_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -53,7 +40,6 @@ async def button_p2p_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
     result = pretty_print(agent.get_p2p_rates(), "image")
     await update.message.reply_photo(photo=result)
     await show_menu(update, context)
-    return MENU
 
 
 async def button_btc_chart_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -62,75 +48,20 @@ async def button_btc_chart_action(update: Update, context: ContextTypes.DEFAULT_
     result = pretty_print(agent.get_btc_history(days=14), "btc_chart")
     await update.message.reply_photo(photo=result)
     await show_menu(update, context)
-    return MENU
-
-
-async def button_ai_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Activate chat-mode with AI by pressing 'AI-assistant'-button."""
-    stop_button = [[KeyboardButton("stop")]]
-    markup = ReplyKeyboardMarkup(stop_button, resize_keyboard=True)
-    await update.message.reply_text(
-        "Hi, I'm AI-assistant. " + respect_answer(update.effective_user.first_name),
-        reply_markup=markup,
-    )
-    return CHAT_MODE
-
-
-async def stop_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Abort chat-mode with AI by pressing 'stop'-button."""
-    await show_menu(update, context)
-    return MENU
-
-
-def get_chatgpt_response(user_message):
-    try:
-        # Send query to model
-        response = openai.chat.completions.create(
-            model="gpt-4.1-nano",
-            messages=[
-                {"role": "system", "content": const.AI_ROLE},
-                {"role": "user", "content": user_message},
-            ],
-            max_tokens=100,
-            temperature=0.7,
-        )
-        # Get text answer
-        chatgpt_message = response.choices[0].message.content.strip()
-        return chatgpt_message
-    except Exception as e:
-        return f"Something went wrong while contacting AI: {e!s}"
-
-
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handler for text messages with AI."""
-    user_message = update.message.text
-    chatgpt_response = get_chatgpt_response(user_message)  # getting answer from ChatGPT
-    await update.message.reply_text(chatgpt_response)  # send back to user
 
 
 async def show_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Show start menu with main buttons."""
     menu_buttons = [
-        [KeyboardButton("Wake up!")],
         [KeyboardButton("Fiat-rates"), KeyboardButton("Crypto-rates")],
         [KeyboardButton("P2P-rates"), KeyboardButton("BTC 14d")],
-        [KeyboardButton("AI-assistant")],
     ]
     markup = ReplyKeyboardMarkup(menu_buttons, resize_keyboard=True)
-    # await update.message.reply_text(respect_answer(update.effective_user.first_name), reply_markup=markup)
-    # await update.message.reply_text("First - wake me up, and then - send requests", reply_markup=markup)
     await update.message.reply_text("\u2063", reply_markup=markup)  # Invisible but valid
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await show_menu(update, context)
-    return MENU
-
-
-async def button_wake_up(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await start(update, context)
-    await update.message.reply_text(respect_answer(update.effective_user.first_name))
-    return MENU
 
 
 def resolve_webhook_config() -> tuple[str, str, int, str | None]:
@@ -149,31 +80,15 @@ def resolve_webhook_config() -> tuple[str, str, int, str | None]:
     return webhook_url, url_path, port, secret_token
 
 
-def build_conversation_handler() -> ConversationHandler:
-    """Create the main conversation handler with menu buttons accepted even after restarts."""
-    menu_handlers = [
-        MessageHandler(filters.Regex("^Wake up!$"), button_wake_up),
+def build_handlers() -> list:
+    """Create stateless command and menu button handlers."""
+    return [
+        CommandHandler("start", start),
         MessageHandler(filters.Regex("^Fiat-rates$"), button_fiat_action),
         MessageHandler(filters.Regex("^Crypto-rates$"), button_crypto_action),
         MessageHandler(filters.Regex("^P2P-rates$"), button_p2p_action),
         MessageHandler(filters.Regex("^BTC 14d$"), button_btc_chart_action),
-        MessageHandler(filters.Regex("^AI-assistant$"), button_ai_action),
     ]
-    return ConversationHandler(
-        entry_points=[
-            CommandHandler("start", start),
-            *menu_handlers,
-            MessageHandler(filters.Regex("^stop$"), stop_chat),
-        ],
-        states={
-            MENU: menu_handlers,
-            CHAT_MODE: [
-                MessageHandler(filters.Regex("^stop$"), stop_chat),
-                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message),
-            ],
-        },
-        fallbacks=[CommandHandler("start", start)],
-    )
 
 
 def main():
@@ -184,14 +99,10 @@ def main():
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
 
-    openai.api_key = os.getenv("OPENAI_API_KEY")
-    if not openai.api_key:
-        raise RuntimeError("OPENAI_API_KEY not set")
-
     application = Application.builder().token(token).build()
 
-    # Register command handlers
-    application.add_handler(build_conversation_handler())
+    for handler in build_handlers():
+        application.add_handler(handler)
 
     # Logging configuration
     logging.basicConfig(

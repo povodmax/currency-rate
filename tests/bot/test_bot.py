@@ -1,6 +1,6 @@
 import pytest
 
-from cyrates.bot.bot import build_conversation_handler, resolve_webhook_config
+from cyrates.bot.bot import build_handlers, resolve_webhook_config
 
 
 def test_resolve_webhook_config_from_webhook_url(monkeypatch):
@@ -37,6 +37,6 @@ def test_resolve_webhook_config_raises_without_url_or_domain(monkeypatch):
         resolve_webhook_config()
 
 
-def test_build_conversation_handler_accepts_menu_buttons_as_entry_points():
-    handler = build_conversation_handler()
-    assert len(handler.entry_points) == 8
+def test_build_handlers_contains_start_and_four_menu_buttons():
+    handlers = build_handlers()
+    assert len(handlers) == 5
