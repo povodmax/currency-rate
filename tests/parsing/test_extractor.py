@@ -225,4 +225,50 @@ def test_crypto_and_fiat_sources_do_not_crash_on_failure(_mock_get, extractor):
     assert display_as_image(fiat_df).getvalue()
 
 
+def test_format_p2p_price(extractor):
+    assert extractor.format_p2p_price(0.9365, "€") == "0.937 €"
+    assert extractor.format_p2p_price(88.15, "₽") == "88.2 ₽"
+    assert extractor.format_p2p_price(483.79, "₸") == "484 ₸"
+
+
+def test_get_p2p_rates_structure_and_median(extractor):
+    def fake_bybit(fiat, payment, amount="", limit=5):
+        if fiat == "EUR":
+            return [0.936, 0.937, 0.945, 0.946, 0.946] if amount else [0.798, 0.922, 0.936]
+        return [480.0, 483.79, 486.8, 487.04, 489.6]
+
+    def fake_htx(currency_id, payment, amount="", limit=5):
+        return [86.5, 88.15, 88.19, 88.24, 88.47]
+
+    with (
+        patch.object(extractor, "get_bybit_p2p_prices", side_effect=fake_bybit),
+        patch.object(extractor, "get_htx_p2p_prices", side_effect=fake_htx),
+    ):
+        df = extractor.get_p2p_rates()
+
+    assert list(df.columns) == ["pair", "filter", "#1", "#2", "#3", "#4", "#5", "median"]
+    assert len(df) == 6
+    assert df.loc[0, "pair"] == "EUR / Wise (Bybit)"
+    assert df.loc[0, "filter"] == "≥ 500 €"
+    assert df.loc[0, "median"] == "0.945 €"
+    assert df.loc[1, "filter"] == "all"
+    assert df.loc[1, "#4"] is None
+    assert df.loc[1, "median"] == "0.922 €"
+    assert df.loc[2, "pair"] == "RUB / T-Bank (HTX)"
+    assert df.loc[2, "median"] == "88.2 ₽"
+    assert df.loc[4, "pair"] == "KZT / Freedom (Bybit)"
+    assert df.loc[4, "median"] == "487 ₸"
+    assert display_as_image(df).getvalue()
+
+
+@patch("requests.post", side_effect=RuntimeError("bybit down"))
+@patch("requests.get", side_effect=RuntimeError("htx down"))
+def test_get_p2p_rates_does_not_crash_on_failure(_mock_get, _mock_post, extractor):
+    df = extractor.get_p2p_rates()
+    assert len(df) == 6
+    assert df[["#1", "#2", "#3", "#4", "#5", "median"]].isna().all().all()
+    assert display_as_image(df).getvalue()
+
+
+
 

@@ -39,4 +39,4 @@ def test_resolve_webhook_config_raises_without_url_or_domain(monkeypatch):
 
 def test_build_conversation_handler_accepts_menu_buttons_as_entry_points():
     handler = build_conversation_handler()
-    assert len(handler.entry_points) == 6
+    assert len(handler.entry_points) == 7

@@ -47,6 +47,15 @@ async def button_crypto_action(update: Update, context: ContextTypes.DEFAULT_TYP
     return MENU
 
 
+async def button_p2p_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Return P2P USDT sell rates by pressing 'P2P-rates' button."""
+    agent = CurrencyExtractor()
+    result = pretty_print(agent.get_p2p_rates(), "image")
+    await update.message.reply_photo(photo=result)
+    await show_menu(update, context)
+    return MENU
+
+
 async def button_ai_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Activate chat-mode with AI by pressing 'AI-assistant'-button."""
     stop_button = [[KeyboardButton("stop")]]
@@ -95,7 +104,7 @@ async def show_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     menu_buttons = [
         [KeyboardButton("Wake up!")],
         [KeyboardButton("Fiat-rates"), KeyboardButton("Crypto-rates")],
-        [KeyboardButton("AI-assistant")],
+        [KeyboardButton("P2P-rates"), KeyboardButton("AI-assistant")],
     ]
     markup = ReplyKeyboardMarkup(menu_buttons, resize_keyboard=True)
     # await update.message.reply_text(respect_answer(update.effective_user.first_name), reply_markup=markup)
@@ -136,6 +145,7 @@ def build_conversation_handler() -> ConversationHandler:
         MessageHandler(filters.Regex("^Wake up!$"), button_wake_up),
         MessageHandler(filters.Regex("^Fiat-rates$"), button_fiat_action),
         MessageHandler(filters.Regex("^Crypto-rates$"), button_crypto_action),
+        MessageHandler(filters.Regex("^P2P-rates$"), button_p2p_action),
         MessageHandler(filters.Regex("^AI-assistant$"), button_ai_action),
     ]
     return ConversationHandler(

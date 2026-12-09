@@ -3,6 +3,7 @@ import os
 import re
 from decimal import ROUND_HALF_UP, Decimal
 from io import StringIO
+from statistics import median
 
 import bs4
 import pandas as pd
@@ -22,6 +23,36 @@ class CurrencyExtractor:
     DEFAULT_FIAT = ["USD", "EUR", "KZT", "AED", "CNY", "TRY"]
     FIAT_SOURCES = ["cbr", "freedom"]
     EXCLUDED_FIAT = {"KGS", "TJS", "UZS"}
+    P2P_TOP_N = 5
+    P2P_CONFIGS = [
+        {
+            "label": "EUR / Wise (Bybit)",
+            "source": "bybit",
+            "fiat": "EUR",
+            "sign": "€",
+            "payment": "78",
+            "min_amount": "500",
+            "filter_label": "≥ 500 €",
+        },
+        {
+            "label": "RUB / T-Bank (HTX)",
+            "source": "htx",
+            "currency_id": 11,
+            "sign": "₽",
+            "payment": 28,
+            "min_amount": "50000",
+            "filter_label": "≥ 50k ₽",
+        },
+        {
+            "label": "KZT / Freedom (Bybit)",
+            "source": "bybit",
+            "fiat": "KZT",
+            "sign": "₸",
+            "payment": "549",
+            "min_amount": "200000",
+            "filter_label": "≥ 200k ₸",
+        },
+    ]
 
     def __init__(self):
         pass
@@ -52,6 +83,15 @@ class CurrencyExtractor:
     @staticmethod
     def format_crypto_price(price: float, currency_sign: str = "$") -> str:
         """Format float price for cryptos with dollar sign and thousands separator."""
+        return CurrencyExtractor.format_price(price, currency_sign)
+
+    @staticmethod
+    def format_p2p_price(price: float, currency_sign: str) -> str:
+        """Format P2P price, keeping 3 decimal places for sub-10 fiat rates like EUR/USDT."""
+        value = Decimal(str(price))
+        if value < 10:
+            rounded = value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            return f"{rounded:.3f} {currency_sign}"
         return CurrencyExtractor.format_price(price, currency_sign)
 
     def get_cbr_fiat_rates(
@@ -269,3 +309,96 @@ class CurrencyExtractor:
             .drop(columns="_order")
             .reset_index(drop=True)
         )
+
+    def get_bybit_p2p_prices(
+        self,
+        fiat: str,
+        payment: str,
+        amount: str = "",
+        limit: int = P2P_TOP_N,
+    ) -> list[float]:
+        """Fetch top-N Bybit P2P USDT sell-side prices (price to buy USDT with fiat)."""
+        try:
+            headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "tokenId": "USDT",
+                "currencyId": fiat,
+                "payment": [payment],
+                "side": "1",
+                "size": str(limit),
+                "page": "1",
+                "amount": amount,
+            }
+            response = requests.post(UrlCatalog.BYBIT_P2P, json=payload, headers=headers, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+            items = data.get("result", {}).get("items", []) or []
+            return [float(item["price"]) for item in items[:limit] if item.get("price") is not None]
+        except Exception as e:
+            logger.warning("Failed to fetch Bybit P2P rates (%s, amount=%s): %s", fiat, amount, e)
+            return []
+
+    def get_htx_p2p_prices(
+        self,
+        currency_id: int,
+        payment: int,
+        amount: str = "",
+        limit: int = P2P_TOP_N,
+    ) -> list[float]:
+        """Fetch top-N HTX P2P USDT sell-side prices (price to buy USDT with fiat)."""
+        try:
+            headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+            }
+            params = {
+                "coinId": 2,
+                "currency": currency_id,
+                "tradeType": "sell",
+                "currPage": 1,
+                "payMethod": payment,
+                "acceptOrder": 0,
+                "blockType": "general",
+                "online": 1,
+                "range": 0,
+                "amount": amount,
+                "onlyTradable": "false",
+            }
+            response = requests.get(UrlCatalog.HTX_P2P, params=params, headers=headers, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+            items = data.get("data") or []
+            return [float(item["price"]) for item in items[:limit] if item.get("price") is not None]
+        except Exception as e:
+            logger.warning("Failed to fetch HTX P2P rates (currency=%s, amount=%s): %s", currency_id, amount, e)
+            return []
+
+    def get_p2p_rates(self) -> pd.DataFrame:
+        """Build P2P table with top-5 filtered orders, top-5 unfiltered orders, and median."""
+        rows = []
+        for cfg in self.P2P_CONFIGS:
+            for filter_label, amount in ((cfg["filter_label"], cfg["min_amount"]), ("all", "")):
+                if cfg["source"] == "bybit":
+                    prices = self.get_bybit_p2p_prices(cfg["fiat"], cfg["payment"], amount=amount)
+                else:
+                    prices = self.get_htx_p2p_prices(cfg["currency_id"], cfg["payment"], amount=amount)
+
+                sign = cfg["sign"]
+                formatted = [self.format_p2p_price(p, sign) for p in prices[: self.P2P_TOP_N]]
+                formatted.extend([None] * (self.P2P_TOP_N - len(formatted)))
+                med = self.format_p2p_price(median(prices), sign) if prices else None
+
+                rows.append([cfg["label"], filter_label, *formatted, med])
+
+        columns = ["pair", "filter", *[f"#{i}" for i in range(1, self.P2P_TOP_N + 1)], "median"]
+        return pd.DataFrame(rows, columns=columns)

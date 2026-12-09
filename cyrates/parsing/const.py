@@ -6,3 +6,5 @@ class UrlCatalog:
     BINANCE = "https://api.binance.com/api/v3/ticker/price"
     FREEDOM = "https://bankffin.kz/api/exchange-rates/getRates"
     BYBIT = "https://api.bybit.com/v5/market/tickers?category=spot"
+    BYBIT_P2P = "https://api2.bybit.com/fiat/otc/item/online"
+    HTX_P2P = "https://www.htx.com/-/x/otc/v1/data/trade-market"
