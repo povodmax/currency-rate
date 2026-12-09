@@ -22,10 +22,24 @@ def extractor():
     return CurrencyExtractor()
 
 def test_format_crypto_price_low(extractor):
-    assert extractor.format_crypto_price(88.88) == "88.88 $"
+    assert extractor.format_crypto_price(88.88) == "88.9 $"
+    assert extractor.format_crypto_price(88.85) == "88.9 $"
+    assert extractor.format_crypto_price(88.84) == "88.8 $"
+    assert extractor.format_crypto_price(2.25) == "2.3 $"
+
+
+def test_format_crypto_price_mid(extractor):
+    assert extractor.format_crypto_price(100.0) == "100 $"
+    assert extractor.format_crypto_price(154.5, "₽") == "155 ₽"
+    assert extractor.format_crypto_price(999.4) == "999 $"
+    assert extractor.format_crypto_price(1000.0) == "1000 $"
+
 
 def test_format_crypto_price_high(extractor):
-    assert extractor.format_crypto_price(1234.56) == "1 234 $"
+    assert extractor.format_crypto_price(1234.56) == "1 235 $"
+    assert extractor.format_crypto_price(1234.5) == "1 235 $"
+    assert extractor.format_crypto_price(1234.4) == "1 234 $"
+    assert extractor.format_crypto_price(1234567.8) == "1 234 568 $"
 
 @patch("cyrates.parsing.extractor.CurrencyExtractor.get_classdata_from_url")
 @patch("pandas.read_html")

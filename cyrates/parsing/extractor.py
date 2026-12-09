@@ -1,9 +1,9 @@
 import os
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from io import StringIO
 
 import bs4
-import numpy as np
 import pandas as pd
 import requests
 
@@ -29,11 +29,22 @@ class CurrencyExtractor:
         return soup.find(class_=class_we_searching)
 
     @staticmethod
+    def format_price(price: float, currency_sign: str = "$") -> str:
+        """Format price with mathematical rounding and thousands separator."""
+        value = Decimal(str(price))
+        if value > 1000:
+            rounded = int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            return f"{rounded:,}".replace(",", " ") + f" {currency_sign}"
+        if value >= 100:
+            rounded = int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            return f"{rounded} {currency_sign}"
+        rounded = value.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        return f"{rounded:.1f} {currency_sign}"
+
+    @staticmethod
     def format_crypto_price(price: float, currency_sign: str = "$") -> str:
         """Format float price for cryptos with dollar sign and thousands separator."""
-        if price < 100:
-            return f"{price:.2f} {currency_sign}"
-        return f"{int(price):,}".replace(",", " ") + f" {currency_sign}"
+        return CurrencyExtractor.format_price(price, currency_sign)
 
     def get_cbr_fiat_rates(
         self,
@@ -55,7 +66,7 @@ class CurrencyExtractor:
             lambda row: (row.num / row.currency_rate if row.num > 1 else row.currency_rate),
             axis=1,
         )
-        df["rate"] = np.round(df["currency_rate"], 2).apply(lambda x: f"{x} ₽")
+        df["rate"] = df["currency_rate"].apply(lambda x: self.format_price(x, "₽"))
         df["source"] = "cbr"
         return df[["code", "rate", "source"]]
 
@@ -97,7 +108,7 @@ class CurrencyExtractor:
             df = pd.DataFrame(result, columns=["currency", "buy", "sell"])
             df = df.loc[df["currency"].str.contains("RUB", na=False)]
             df["code"] = df["currency"].apply(extract_non_rub_currency)
-            df["rate"] = df[["buy", "sell"]].max(axis=1).round(2).apply(lambda x: f"{x} ₽")
+            df["rate"] = df[["buy", "sell"]].max(axis=1).apply(lambda x: self.format_price(x, "₽"))
             df["source"] = "freedom"
             return df[["code", "rate", "source"]]
 
