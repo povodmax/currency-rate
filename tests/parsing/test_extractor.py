@@ -1,11 +1,13 @@
 
 
-import pytest
-from unittest.mock import patch, Mock
+from unittest.mock import Mock, patch
+
+import numpy as np
 import pandas as pd
+import pytest
 
 from cyrates.parsing.extractor import CurrencyExtractor
-
+from cyrates.parsing.prettyprint import display_as_image
 
 MOCK_TABLE_HTML = """
 <table>
@@ -60,4 +62,127 @@ def test_get_freedom_fiat_rates(mock_get, extractor):
     assert set(df.columns) == {"code", "rate", "source"}
     assert "USD" in df["code"].values
     assert df["rate"].str.endswith("₽").all()
+
+
+@patch("requests.get")
+def test_get_bybit_crypto_rates_includes_xaut_and_paxg(mock_get, extractor):
+    mock_get.return_value = Mock(status_code=200)
+    mock_get.return_value.json.return_value = {
+        "result": {
+            "list": [
+                {"symbol": "BTCUSDT", "lastPrice": "50000.0"},
+                {"symbol": "XAUTUSDT", "lastPrice": "3760.5"},
+                {"symbol": "PAXGUSDT", "lastPrice": "3755.2"},
+            ]
+        }
+    }
+
+    df = extractor.get_bybit_crypto_rates()
+    assert set(df["crypto"]) == {"BTC", "XAUT", "PAXG"}
+    assert (df["source"] == "bybit").all()
+
+
+@patch("requests.get")
+def test_get_binance_crypto_rates_includes_xaut_and_paxg(mock_get, extractor):
+    mock_get.return_value = Mock(status_code=200)
+    mock_get.return_value.json.return_value = [
+        {"symbol": "BTCUSDT", "price": "50000.0"},
+        {"symbol": "XAUTUSDT", "price": "3761.0"},
+        {"symbol": "PAXGUSDT", "price": "3755.0"},
+    ]
+
+    df = extractor.get_binance_crypto_rates()
+    assert set(df["crypto"]) == {"BTC", "XAUT", "PAXG"}
+    assert (df["source"] == "binance").all()
+
+
+@patch("cyrates.parsing.extractor.CurrencyExtractor.get_classdata_from_url")
+def test_get_rbc_crypto_rates_includes_xaut_and_paxg(mock_get_classdata, extractor):
+    def fake_tag(url, _cls):
+        prices = {
+            "btcusd": "\n50 000,00\n",
+            "xautusd": "\n3 760,00\n",
+            "paxgusd": "\n3 755,00\n",
+        }
+        coin = url.rsplit("/", 1)[-1]
+        if coin not in prices:
+            return None
+        tag = Mock()
+        tag.get_text.return_value = prices[coin]
+        return tag
+
+    mock_get_classdata.side_effect = fake_tag
+
+    df = extractor.get_rbc_crypto_rates()
+    assert set(df["crypto"]) == {"BTC", "XAUT", "PAXG"}
+    assert (df["source"] == "rbc").all()
+
+
+def test_get_crypto_rates_order(extractor):
+    binance_df = pd.DataFrame(
+        [
+            ("TON", "1.60 $", "binance"),
+            ("PAXG", "3 755 $", "binance"),
+            ("BTC", "50 000 $", "binance"),
+            ("XAUT", "3 760 $", "binance"),
+            ("SOL", "62.00 $", "binance"),
+            ("ETH", "1 500 $", "binance"),
+        ],
+        columns=["crypto", "price", "source"],
+    )
+    empty_df = pd.DataFrame(columns=["crypto", "price", "source"])
+
+    with (
+        patch.object(extractor, "get_bybit_crypto_rates", return_value=empty_df),
+        patch.object(extractor, "get_rbc_crypto_rates", return_value=empty_df),
+        patch.object(extractor, "get_binance_crypto_rates", return_value=binance_df),
+    ):
+        df = extractor.get_crypto_rates()
+
+    assert list(df["crypto"]) == ["BTC", "ETH", "SOL", "PAXG", "XAUT", "TON"]
+
+
+def test_get_fiat_rates_order(extractor):
+    cbr_df = pd.DataFrame(
+        [
+            ("TRY", "2.50 ₽", "cbr"),
+            ("KZT", "5.10 ₽", "cbr"),
+            ("AED", "25.00 ₽", "cbr"),
+            ("EUR", "98.40 ₽", "cbr"),
+            ("USD", "93.25 ₽", "cbr"),
+            ("CNY", "13.00 ₽", "cbr"),
+        ],
+        columns=["code", "rate", "source"],
+    )
+    empty_df = pd.DataFrame(columns=["code", "rate", "source"])
+
+    with (
+        patch.object(extractor, "get_cbr_fiat_rates", return_value=cbr_df),
+        patch.object(extractor, "get_freedom_fiat_rates", return_value=empty_df),
+    ):
+        df = extractor.get_fiat_rates()
+
+    assert list(df["code"][:3]) == ["USD", "EUR", "KZT"]
+    assert set(df["code"][3:]) == {"AED", "CNY", "TRY"}
+
+
+def test_display_as_image_replaces_nan_with_empty_string():
+    df = pd.DataFrame(
+        {
+            "crypto": ["BTC", "PAXG"],
+            "binance": ["50 000 $", "3 755 $"],
+            "bybit": ["50 001 $", np.nan],
+            "rbc": [np.nan, None],
+        }
+    )
+
+    with patch("matplotlib.axes.Axes.table") as mock_table:
+        mock_table.return_value.get_celld.return_value = {}
+        buf = display_as_image(df)
+
+    assert buf.getvalue()
+    cell_text = mock_table.call_args.kwargs["cellText"]
+    assert cell_text[0].tolist() == ["BTC", "50 000 $", "50 001 $", ""]
+    assert cell_text[1].tolist() == ["PAXG", "3 755 $", "", ""]
+
 

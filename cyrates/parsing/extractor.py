@@ -13,6 +13,9 @@ from cyrates.parsing.const import UrlCatalog
 class CurrencyExtractor:
     """Gets currency data from various sources."""
 
+    CRYPTO_ORDER = ["BTC", "ETH", "SOL", "PAXG", "XAUT", "TON"]
+    FIAT_PRIORITY = ["USD", "EUR", "KZT"]
+
     def __init__(self):
         pass
 
@@ -103,7 +106,7 @@ class CurrencyExtractor:
 
     def get_bybit_crypto_rates(
         self,
-        symbols: list[str] = ["BTC", "TON", "SOL", "ETH"],
+        symbols: list[str] = ["BTC", "TON", "SOL", "ETH", "XAUT", "PAXG"],
     ) -> pd.DataFrame:
         """Fetches latest prices for selected crypto symbols from Bybit API."""
         try:
@@ -137,7 +140,7 @@ class CurrencyExtractor:
 
     def get_binance_crypto_rates(
         self,
-        symbols=["BTC", "ETH", "TON", "SOL"],
+        symbols: list[str] = ["BTC", "ETH", "TON", "SOL", "XAUT", "PAXG"],
     ) -> pd.DataFrame:
         """Fetches latest prices for selected crypto symbols from Binance API."""
         try:
@@ -159,7 +162,10 @@ class CurrencyExtractor:
         except Exception as e:
             raise RuntimeError(f"Failed to fetch Binance rates: {e}")
 
-    def get_rbc_crypto_rates(self, crypto_list: list[str] = ["btcusd", "ethusd", "tonusd", "solusd"]) -> pd.DataFrame:
+    def get_rbc_crypto_rates(
+        self,
+        crypto_list: list[str] = ["btcusd", "ethusd", "tonusd", "solusd", "xautusd", "paxgusd"],
+    ) -> pd.DataFrame:
         content = []
         for coin in crypto_list:
             try:
@@ -190,11 +196,13 @@ class CurrencyExtractor:
             self.get_rbc_crypto_rates(),
             self.get_binance_crypto_rates(),
         ]
+        order_map = {code: idx for idx, code in enumerate(self.CRYPTO_ORDER)}
+        df = pd.concat(crypto_rates).pivot(index="crypto", columns="source", values="price").reset_index()
         return (
-            pd.concat(crypto_rates)
-            .pivot(index="crypto", columns="source", values="price")
-            .reset_index()
-            .sort_values("crypto", ascending=True)
+            df.assign(_order=df["crypto"].map(order_map).fillna(len(order_map)))
+            .sort_values(["_order", "crypto"], ascending=[True, True])
+            .drop(columns="_order")
+            .reset_index(drop=True)
         )
 
     def get_fiat_rates(self) -> pd.DataFrame:
@@ -202,9 +210,11 @@ class CurrencyExtractor:
             self.get_cbr_fiat_rates(),
             self.get_freedom_fiat_rates(),
         ]
+        order_map = {code: idx for idx, code in enumerate(self.FIAT_PRIORITY)}
+        df = pd.concat(fiat_rates).pivot(index="code", columns="source", values="rate").reset_index()
         return (
-            pd.concat(fiat_rates)
-            .pivot(index="code", columns="source", values="rate")
-            .reset_index()
-            .sort_values("code", ascending=False)
+            df.assign(_order=df["code"].map(order_map).fillna(len(order_map)))
+            .sort_values(["_order", "code"], ascending=[True, True])
+            .drop(columns="_order")
+            .reset_index(drop=True)
         )

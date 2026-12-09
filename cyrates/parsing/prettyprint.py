@@ -9,8 +9,10 @@ def display_as_image(df: pd.DataFrame) -> BytesIO:
     ax.axis("tight")
     ax.axis("off")
 
+    cell_text = df.astype(object).where(pd.notna(df), "").values
+
     table = ax.table(
-        cellText=df.values,
+        cellText=cell_text,
         colLabels=df.columns,
         loc="center",
         cellLoc="right",
