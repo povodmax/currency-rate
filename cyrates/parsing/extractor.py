@@ -32,11 +32,10 @@ class CurrencyExtractor:
     def format_price(price: float, currency_sign: str = "$") -> str:
         """Format price with mathematical rounding and thousands separator."""
         value = Decimal(str(price))
-        if value > 1000:
-            rounded = int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-            return f"{rounded:,}".replace(",", " ") + f" {currency_sign}"
         if value >= 100:
             rounded = int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            if rounded >= 1000:
+                return f"{rounded:,}".replace(",", " ") + f" {currency_sign}"
             return f"{rounded} {currency_sign}"
         rounded = value.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
         return f"{rounded:.1f} {currency_sign}"

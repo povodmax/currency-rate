@@ -32,10 +32,11 @@ def test_format_crypto_price_mid(extractor):
     assert extractor.format_crypto_price(100.0) == "100 $"
     assert extractor.format_crypto_price(154.5, "₽") == "155 ₽"
     assert extractor.format_crypto_price(999.4) == "999 $"
-    assert extractor.format_crypto_price(1000.0) == "1000 $"
 
 
 def test_format_crypto_price_high(extractor):
+    assert extractor.format_crypto_price(999.5) == "1 000 $"
+    assert extractor.format_crypto_price(1000.0) == "1 000 $"
     assert extractor.format_crypto_price(1234.56) == "1 235 $"
     assert extractor.format_crypto_price(1234.5) == "1 235 $"
     assert extractor.format_crypto_price(1234.4) == "1 234 $"
