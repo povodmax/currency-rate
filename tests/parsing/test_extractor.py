@@ -337,5 +337,33 @@ def test_get_btc_and_dxy_failure_render_fallback_charts(_mock_get, extractor):
     assert display_dxy_chart(dxy_df).getvalue()
 
 
+def test_display_as_image_equal_width_cols():
+    df = pd.DataFrame(
+        {
+            "code": ["USD", "EUR"],
+            "cbr": ["82.8 ₽", "89.8 ₽"],
+            "freedom": ["85.7 ₽", "93.1 ₽"],
+        }
+    )
+
+    from matplotlib.axes import Axes
+
+    recorded_tables = []
+    real_table = Axes.table
+
+    def spy_table(self, *args, **kwargs):
+        tbl = real_table(self, *args, **kwargs)
+        recorded_tables.append(tbl)
+        return tbl
+
+    with patch.object(Axes, "table", spy_table):
+        buf = display_as_image(df, equal_width_cols=["cbr", "freedom"])
+
+    assert buf.getvalue()
+    cells = recorded_tables[0].get_celld()
+    assert cells[(0, 1)].get_width() == pytest.approx(cells[(0, 2)].get_width())
+    assert cells[(1, 1)].get_width() == pytest.approx(cells[(1, 2)].get_width())
+
+
 
 

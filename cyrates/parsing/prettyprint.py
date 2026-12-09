@@ -29,7 +29,7 @@ def _fmt_usd_short(val: float) -> str:
     return f"{val:.1f}"
 
 
-def display_as_image(df: pd.DataFrame) -> BytesIO:
+def display_as_image(df: pd.DataFrame, equal_width_cols: list[str] | None = None) -> BytesIO:
     fig, ax = plt.subplots(figsize=(1, 1), dpi=300)
     ax.axis("tight")
     ax.axis("off")
@@ -61,6 +61,16 @@ def display_as_image(df: pd.DataFrame) -> BytesIO:
     for (row, _col), cell in cells.items():
         if row > 0 and row_line_counts.get(row, 1) > 1:
             cell.set_height(cell.get_height() * (row_line_counts[row] * 0.95))
+
+    if equal_width_cols:
+        col_indices = [list(df.columns).index(c) for c in equal_width_cols if c in df.columns]
+        if len(col_indices) > 1:
+            fig.canvas.draw()
+            table._autoColumns = []
+            max_width = max(cell.get_width() for (_row, col), cell in cells.items() if col in col_indices)
+            for (_row, col), cell in cells.items():
+                if col in col_indices:
+                    cell.set_width(max_width)
 
     buffer = BytesIO()
     plt.savefig(buffer, format="png", bbox_inches="tight", pad_inches=0.2)
@@ -367,7 +377,11 @@ def display_dxy_chart(df: pd.DataFrame) -> BytesIO:
     return _save_fig(fig)
 
 
-def pretty_print(df: pd.DataFrame, as_what: str) -> BytesIO | str | None:
+def pretty_print(
+    df: pd.DataFrame,
+    as_what: str,
+    equal_width_cols: list[str] | None = None,
+) -> BytesIO | str | None:
     """Parameter as_what can be:
     - "text"
     - "image"
@@ -379,7 +393,7 @@ def pretty_print(df: pd.DataFrame, as_what: str) -> BytesIO | str | None:
     if as_what == "text":
         return df.to_string(index=False)
     elif as_what == "image":
-        return display_as_image(df)
+        return display_as_image(df, equal_width_cols=equal_width_cols)
     elif as_what == "btc_chart":
         return display_btc_chart(df)
     elif as_what == "dxy_chart":

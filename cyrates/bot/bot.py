@@ -22,7 +22,7 @@ load_dotenv(override=True)
 async def button_fiat_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Return fiat-rates by pressing 'Fiat-rates' button."""
     agent = CurrencyExtractor()
-    result = pretty_print(agent.get_fiat_rates(), "image")
+    result = pretty_print(agent.get_fiat_rates(), "image", equal_width_cols=["cbr", "freedom"])
     await update.message.reply_photo(photo=result)
     await show_menu(update, context)
 
