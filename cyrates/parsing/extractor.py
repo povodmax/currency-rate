@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from io import StringIO
 from statistics import median
@@ -31,7 +32,7 @@ class CurrencyExtractor:
             "fiat": "EUR",
             "sign": "€",
             "payment": "78",
-            "min_amount": "500",
+            "amount": "500",
             "filter_label": "≥ 500 €",
         },
         {
@@ -40,8 +41,8 @@ class CurrencyExtractor:
             "currency_id": 11,
             "sign": "₽",
             "payment": 28,
-            "min_amount": "50000",
-            "filter_label": "≥ 50k ₽",
+            "amount": "",
+            "filter_label": "all",
         },
         {
             "label": "KZT / Freedom (Bybit)",
@@ -49,8 +50,8 @@ class CurrencyExtractor:
             "fiat": "KZT",
             "sign": "₸",
             "payment": "549",
-            "min_amount": "200000",
-            "filter_label": "≥ 200k ₸",
+            "amount": "",
+            "filter_label": "all",
         },
     ]
 
@@ -384,21 +385,72 @@ class CurrencyExtractor:
             return []
 
     def get_p2p_rates(self) -> pd.DataFrame:
-        """Build P2P table with top-5 filtered orders, top-5 unfiltered orders, and median."""
+        """Build P2P table with top-5 orders packed as a vertical list and median."""
         rows = []
         for cfg in self.P2P_CONFIGS:
-            for filter_label, amount in ((cfg["filter_label"], cfg["min_amount"]), ("all", "")):
-                if cfg["source"] == "bybit":
-                    prices = self.get_bybit_p2p_prices(cfg["fiat"], cfg["payment"], amount=amount)
-                else:
-                    prices = self.get_htx_p2p_prices(cfg["currency_id"], cfg["payment"], amount=amount)
+            if cfg["source"] == "bybit":
+                prices = self.get_bybit_p2p_prices(cfg["fiat"], cfg["payment"], amount=cfg["amount"])
+            else:
+                prices = self.get_htx_p2p_prices(cfg["currency_id"], cfg["payment"], amount=cfg["amount"])
 
-                sign = cfg["sign"]
-                formatted = [self.format_p2p_price(p, sign) for p in prices[: self.P2P_TOP_N]]
-                formatted.extend([None] * (self.P2P_TOP_N - len(formatted)))
-                med = self.format_p2p_price(median(prices), sign) if prices else None
+            sign = cfg["sign"]
+            formatted = [self.format_p2p_price(p, sign) for p in prices[: self.P2P_TOP_N]]
+            orders_list = "\n".join(formatted) if formatted else None
+            med = self.format_p2p_price(median(prices), sign) if prices else None
 
-                rows.append([cfg["label"], filter_label, *formatted, med])
+            rows.append([cfg["label"], cfg["filter_label"], orders_list, med])
 
-        columns = ["pair", "filter", *[f"#{i}" for i in range(1, self.P2P_TOP_N + 1)], "median"]
-        return pd.DataFrame(rows, columns=columns)
+        return pd.DataFrame(rows, columns=["pair", "filter", "top 5", "median"])
+
+    def get_btc_history(self, days: int = 14) -> pd.DataFrame:
+        """Fetch daily BTC/USDT close prices for the last N days (Binance primary, Bybit fallback)."""
+        try:
+            response = requests.get(
+                UrlCatalog.BINANCE_KLINES,
+                params={"symbol": "BTCUSDT", "interval": "1d", "limit": days},
+                timeout=10,
+            )
+            response.raise_for_status()
+            candles = response.json()
+            rows = [
+                (
+                    datetime.fromtimestamp(int(c[0]) / 1000, tz=UTC).strftime("%d.%m"),
+                    float(c[4]),
+                )
+                for c in candles
+            ]
+            if rows:
+                return pd.DataFrame(rows, columns=["date", "price"])
+        except Exception as e:
+            logger.warning("Failed to fetch BTC history from Binance: %s", e)
+
+        try:
+            headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+            }
+            response = requests.get(
+                UrlCatalog.BYBIT_KLINES,
+                params={"category": "spot", "symbol": "BTCUSDT", "interval": "D", "limit": days},
+                headers=headers,
+                timeout=10,
+            )
+            response.raise_for_status()
+            candles = response.json().get("result", {}).get("list", []) or []
+            candles_sorted = sorted(candles, key=lambda c: int(c[0]))
+            rows = [
+                (
+                    datetime.fromtimestamp(int(c[0]) / 1000, tz=UTC).strftime("%d.%m"),
+                    float(c[4]),
+                )
+                for c in candles_sorted
+            ]
+            if rows:
+                return pd.DataFrame(rows, columns=["date", "price"])
+        except Exception as e:
+            logger.warning("Failed to fetch BTC history from Bybit: %s", e)
+
+        return pd.DataFrame(columns=["date", "price"])

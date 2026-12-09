@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from cyrates.parsing.extractor import CurrencyExtractor
-from cyrates.parsing.prettyprint import display_as_image
+from cyrates.parsing.prettyprint import display_as_image, display_btc_chart
 
 MOCK_TABLE_HTML = """
 <table>
@@ -234,11 +234,14 @@ def test_format_p2p_price(extractor):
 def test_get_p2p_rates_structure_and_median(extractor):
     def fake_bybit(fiat, payment, amount="", limit=5):
         if fiat == "EUR":
-            return [0.936, 0.937, 0.945, 0.946, 0.946] if amount else [0.798, 0.922, 0.936]
-        return [480.0, 483.79, 486.8, 487.04, 489.6]
+            assert amount == "500"
+            return [0.936, 0.937, 0.945, 0.946, 0.946]
+        assert amount == ""
+        return [479.0, 480.0, 480.0, 483.79, 484.0]
 
     def fake_htx(currency_id, payment, amount="", limit=5):
-        return [86.5, 88.15, 88.19, 88.24, 88.47]
+        assert amount == ""
+        return [85.0, 85.4, 85.9, 86.0, 86.0]
 
     with (
         patch.object(extractor, "get_bybit_p2p_prices", side_effect=fake_bybit),
@@ -246,18 +249,18 @@ def test_get_p2p_rates_structure_and_median(extractor):
     ):
         df = extractor.get_p2p_rates()
 
-    assert list(df.columns) == ["pair", "filter", "#1", "#2", "#3", "#4", "#5", "median"]
-    assert len(df) == 6
+    assert list(df.columns) == ["pair", "filter", "top 5", "median"]
+    assert len(df) == 3
     assert df.loc[0, "pair"] == "EUR / Wise (Bybit)"
     assert df.loc[0, "filter"] == "≥ 500 €"
+    assert df.loc[0, "top 5"] == "0.936 €\n0.937 €\n0.945 €\n0.946 €\n0.946 €"
     assert df.loc[0, "median"] == "0.945 €"
+    assert df.loc[1, "pair"] == "RUB / T-Bank (HTX)"
     assert df.loc[1, "filter"] == "all"
-    assert df.loc[1, "#4"] is None
-    assert df.loc[1, "median"] == "0.922 €"
-    assert df.loc[2, "pair"] == "RUB / T-Bank (HTX)"
-    assert df.loc[2, "median"] == "88.2 ₽"
-    assert df.loc[4, "pair"] == "KZT / Freedom (Bybit)"
-    assert df.loc[4, "median"] == "487 ₸"
+    assert df.loc[1, "median"] == "85.9 ₽"
+    assert df.loc[2, "pair"] == "KZT / Freedom (Bybit)"
+    assert df.loc[2, "filter"] == "all"
+    assert df.loc[2, "median"] == "480 ₸"
     assert display_as_image(df).getvalue()
 
 
@@ -265,9 +268,29 @@ def test_get_p2p_rates_structure_and_median(extractor):
 @patch("requests.get", side_effect=RuntimeError("htx down"))
 def test_get_p2p_rates_does_not_crash_on_failure(_mock_get, _mock_post, extractor):
     df = extractor.get_p2p_rates()
-    assert len(df) == 6
-    assert df[["#1", "#2", "#3", "#4", "#5", "median"]].isna().all().all()
+    assert len(df) == 3
+    assert df[["top 5", "median"]].isna().all().all()
     assert display_as_image(df).getvalue()
+
+
+@patch("requests.get")
+def test_get_btc_history_and_chart(mock_get, extractor):
+    mock_get.return_value = Mock(status_code=200)
+    mock_get.return_value.json.return_value = [
+        [1764115200000 + i * 86400000, "0", "0", "0", str(50000 + i * 100)] for i in range(14)
+    ]
+
+    df = extractor.get_btc_history(days=14)
+    assert len(df) == 14
+    assert list(df.columns) == ["date", "price"]
+    assert display_btc_chart(df).getvalue()
+
+
+@patch("requests.get", side_effect=RuntimeError("all down"))
+def test_get_btc_history_failure_renders_fallback_chart(_mock_get, extractor):
+    df = extractor.get_btc_history(days=14)
+    assert df.empty
+    assert display_btc_chart(df).getvalue()
 
 
 
